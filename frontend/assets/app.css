@@ -122,6 +122,18 @@ table.data th { color: var(--rouge); font-weight: 600; }
 }
 .badge.ok { background: #fdeef1; border-color: var(--rouge-soft); color: var(--warn); }
 .badge.lock { background: #fff3e6; border-color: #e0c8a0; }
+.badge.gate-green { background: #f0faf4; border-color: #b7e4c7; color: #2d6a4f; font-weight: 700; }
+.badge.gate-red { background: #fde8ea; border-color: var(--rouge-soft); color: var(--warn); font-weight: 700; }
+.gate-card { border-left: 4px solid var(--rouge); }
+.guard-card { border-left: 4px solid var(--gold); }
+.shift-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin: 8px 0 12px; }
+.shift-bar label { display: block; margin: 0; min-width: 160px; font-size: 0.85rem; color: var(--muted); }
+.shift-bar input, .shift-bar select { margin-top: 4px; }
+.cert-reason { color: var(--muted); font-size: 0.82rem; max-width: 360px; }
+.guard-grid { display: flex; flex-wrap: wrap; gap: 10px; }
+.guard-item { background: var(--silk); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font-size: 0.9rem; }
+.guard-item b { color: var(--rouge); }
+.curve-action { margin-top: 0; padding: 5px 10px; font-size: 0.82rem; }
 
 form.inline label {
   display: block;

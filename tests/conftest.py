@@ -15,13 +15,16 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("SILKREEL_DB", str(db_path))
     import app as app_mod
     import backend.identity as identity
+    import backend.store as store_mod
 
     app_mod._CONN = None
     identity._TOKENS.clear()
+    store_mod.reset_thread_connections()
     with TestClient(app_mod.app) as c:
         yield c
     app_mod._CONN = None
     identity._TOKENS.clear()
+    store_mod.reset_thread_connections()
 
 
 @pytest.fixture()

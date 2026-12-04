@@ -34,6 +34,10 @@ _CONN = None
 
 
 def db():
+    """启动引导连接只负责建库/种子；请求线程使用线程专属连接。
+
+    SQLite 路径仍由 SILKREEL_DB（默认 data/silkreel.db）决定，登录令牌栈不变。
+    """
     global _CONN
     if _CONN is None:
         _CONN = store.bootstrap()
@@ -41,7 +45,7 @@ def db():
         denier_stub.ensure(_CONN)
         bath_stub.ensure(_CONN)
         _CONN.commit()
-    return _CONN
+    return store.thread_connection()
 
 
 @app.on_event("startup")
@@ -56,7 +60,9 @@ def actor_from(authorization: str | None, *, write: bool = False) -> dict:
     try:
         return identity.require(token, write=write)
     except PermissionError as e:
-        raise HTTPException(status_code=401, detail=str(e)) from e
+        # 未登录/令牌失效 → 401；已登录但只读账号写操作 → 403。
+        status = 403 if ("只读" in str(e) or "禁止写" in str(e)) else 401
+        raise HTTPException(status_code=status, detail=str(e)) from e
 
 
 def map_err(exc: Exception) -> HTTPException:
@@ -288,6 +294,19 @@ class PointBody(BaseModel):
     use_stub: bool = False
 
 
+class SealBody(BaseModel):
+    shift_code: str = "乙班"
+    shift_day: str | None = None
+
+
+class RubbingBody(BaseModel):
+    stamp_role: str = "西检台核验章"
+    shift_code: str = "乙班"
+    shift_day: str | None = None
+    stamp_code: str | None = None
+    note: str = ""
+
+
 @app.get("/api/curves")
 def api_curves(authorization: str | None = Header(default=None)):
     actor_from(authorization)
@@ -340,12 +359,54 @@ def api_curve_point(
 
 
 @app.post("/api/curves/{curve_id}/seal")
-def api_seal_curve(curve_id: int, authorization: str | None = Header(default=None)):
+def api_seal_curve(
+    curve_id: int,
+    body: SealBody | None = None,
+    authorization: str | None = Header(default=None),
+):
     user = actor_from(authorization, write=True)
     try:
-        return denier_seal_flow.seal_curve(db(), curve_id, user["login_name"])
+        return denier_seal_flow.seal_curve(
+            db(),
+            curve_id,
+            user["login_name"],
+            shift_code=body.shift_code if body is not None else "乙班",
+            shift_day=body.shift_day if body is not None else None,
+        )
     except Exception as e:
         raise map_err(e) from e
+
+
+@app.post("/api/curves/{curve_id}/rubbings")
+def api_add_rubbing(
+    curve_id: int, body: RubbingBody, authorization: str | None = Header(default=None)
+):
+    user = actor_from(authorization, write=True)
+    try:
+        return denier_seal_flow.record_rubbing(
+            db(),
+            curve_id,
+            stamp_role=body.stamp_role,
+            shift_code=body.shift_code,
+            shift_day=body.shift_day,
+            stamp_code=body.stamp_code,
+            actor=user["login_name"],
+            note=body.note,
+        )
+    except Exception as e:
+        raise map_err(e) from e
+
+
+@app.get("/api/seal-book")
+def api_seal_book(
+    authorization: str | None = Header(default=None),
+    shift_code: str = "乙班",
+    shift_day: str | None = None,
+):
+    actor_from(authorization)
+    return denier_seal_flow.seal_book_board(
+        db(), shift_code=shift_code, shift_day=shift_day
+    )
 
 
 # ---------- bobbin ----------
@@ -390,6 +451,8 @@ class CohesionBody(BaseModel):
     cohesion_n: float
     cut_mm: float
     as_shadow: bool = False
+    shift_code: str = "乙班"
+    shift_day: str | None = None
 
 
 @app.get("/api/cohesion-checks")
@@ -411,6 +474,8 @@ def api_cohesion_check(body: CohesionBody, authorization: str | None = Header(de
             cut_mm=body.cut_mm,
             as_shadow=body.as_shadow,
             actor=user["login_name"],
+            shift_code=body.shift_code,
+            shift_day=body.shift_day,
         )
     except Exception as e:
         raise map_err(e) from e
@@ -430,6 +495,18 @@ class SkeinBody(BaseModel):
 def api_skein_lots(authorization: str | None = Header(default=None)):
     actor_from(authorization)
     return skein_flow.list_lots(db())
+
+
+@app.get("/api/skein-shipping-board")
+def api_skein_shipping_board(
+    authorization: str | None = Header(default=None),
+    shift_code: str = "乙班",
+    shift_day: str | None = None,
+):
+    actor_from(authorization)
+    return skein_flow.shipping_readiness_board(
+        db(), shift_code=shift_code, shift_day=shift_day
+    )
 
 
 @app.post("/api/skein-lots")

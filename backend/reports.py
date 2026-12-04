@@ -14,6 +14,32 @@ from backend import (
     store,
 )
 from backend.silk_rules import process_steps, warehouse_slots
+from backend.policy import SR_F02_CASE_ID, SR_F02_GATE, SR_F02_INCIDENT
+
+
+def sr_f02_guard(conn) -> dict:
+    """silkreel-02 当班口径：出证闸与缺章拦截账（供总览页守卫条）。"""
+    blocked = store.fetchone(
+        conn,
+        "SELECT COUNT(*) AS n FROM event_journal WHERE verb='sr_f02.gate_block'",
+    )["n"]
+    issued = store.fetchone(
+        conn,
+        "SELECT COUNT(*) AS n FROM event_journal WHERE verb='cohesion.gate_issue'",
+    )["n"]
+    lost = store.fetchone(
+        conn,
+        "SELECT COUNT(*) AS n FROM mutex_traces WHERE lock_name=? AND outcome='lost'",
+        (SR_F02_GATE,),
+    )["n"]
+    return {
+        "case_id": SR_F02_CASE_ID,
+        "incident": SR_F02_INCIDENT,
+        "gate": SR_F02_GATE,
+        "blocked": blocked,
+        "gate_issued": issued,
+        "gate_lost": lost,
+    }
 
 
 def pipeline_health(conn) -> list[dict]:
@@ -60,6 +86,7 @@ def dashboard(conn) -> dict:
             "cook_bath": bath_stub.read(conn),
         },
         "warehouse_slots_free": _free_slots(conn),
+        "sr_f02": sr_f02_guard(conn),
     }
 
 

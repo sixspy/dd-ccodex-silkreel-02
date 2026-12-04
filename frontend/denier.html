@@ -24,7 +24,7 @@
     <div id="page-err"></div>
     <div class="card">
       <h2>建纤度曲线草稿</h2>
-      <p class="muted">正式曲线须煮茧已收锅；正式抱合检须曲线已封存。</p>
+      <p class="muted">正式曲线须煮茧已收锅；正式抱合检须曲线已封存且封存拓印本釜当日齐套。</p>
       <form id="curve-form" class="inline">
         <label>曲线号</label><input name="curve_code" required />
         <label>煮茧场次 ID</label><input name="session_id" type="number" />
@@ -34,7 +34,34 @@
         <button class="btn" type="submit">创建</button>
       </form>
     </div>
-    <div class="card"><h2>曲线列表</h2><div id="curve-list"></div></div>
+    <div class="card">
+      <h2>曲线列表 · 封存并落拓印</h2>
+      <div class="inline shift-bar">
+        <label>当班班别
+          <select id="denier-shift-code"><option>乙班</option><option>甲班</option><option>丙班</option></select>
+        </label>
+        <label>班次日 <input id="denier-shift-day" type="date" /></label>
+        <span class="muted">封存动作自动登记「曲线封存章」拓印；出证席只认本釜当日拓印簿，禁借昨日拓印。</span>
+      </div>
+      <div id="curve-list"></div>
+    </div>
+    <div class="card">
+      <h2>封存拓印簿（西检台核验）</h2>
+      <p class="muted">拓印号（TY/TYX）与合证号（合-）分账分列，不得互相顶替主键；合字头检证经曲线 ID 绑定本班曲线戳。</p>
+      <form id="rubbing-form" class="inline">
+        <label>曲线 ID</label><input name="curve_id" type="number" required />
+        <label>章位</label>
+        <select name="stamp_role">
+          <option>西检台核验章</option>
+          <option>曲线封存章</option>
+        </select>
+        <label>班别</label><input name="shift_code" value="乙班" />
+        <label>班次日</label><input name="shift_day" type="date" />
+        <label>拓印号（留空自动）</label><input name="stamp_code" placeholder="TYX-…" />
+        <button class="btn" type="submit">登记拓印</button>
+      </form>
+      <div id="seal-book-list"></div>
+    </div>
   </div>
   <script src="/assets/app.js"></script>
 </body>

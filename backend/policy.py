@@ -8,6 +8,12 @@ class PolicyError(Exception):
     pass
 
 
+# silkreel-02（乙班当班日志）固定口径，日志/事件账/测试共用，不得改借邻题口径。
+SR_F02_CASE_ID = "silkreel-02"
+SR_F02_INCIDENT = "缺封存章却出合-02"
+SR_F02_GATE = "抱合出证闸"
+
+
 def assert_batch_locked(batch: dict) -> None:
     if not batch.get("locked"):
         raise PolicyError("茧批分拣未锁定，禁止开煮茧场次")

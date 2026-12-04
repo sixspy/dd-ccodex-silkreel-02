@@ -22,7 +22,18 @@
     </nav>
     <div id="stepbar" class="stepbar"></div>
     <div id="page-err"></div>
-    <div class="card"><h2>在库丝绞</h2><p class="muted">出库扣绞余长须合格正式抱合证。</p><div id="lot-list"></div></div>
+    <div class="card gate-card">
+      <h2>出证核验栏 · 抱合出证闸
+        <span class="badge lock">silkreel-02 · 乙班</span>
+      </h2>
+      <p class="muted">
+        西检台口径：封存拓印须本釜当日齐套，才许出合字头合格证；
+        <strong>缺封存章一律红牌拦截</strong>，影子检证不得被丝绞列表抬成正式。
+        本栏判定由 <code>/api/skein-shipping-board</code> 服务端投影，与写口事务分栏不同构。
+      </p>
+      <div id="cert-gate-list"></div>
+    </div>
+    <div class="card"><h2>在库丝绞（台账栏）</h2><p class="muted">出库扣绞余长须合格正式抱合证。</p><div id="lot-list"></div></div>
     <div class="card"><h2>发运记录</h2><div id="ship-list"></div></div>
   </div>
   <script src="/assets/app.js"></script>

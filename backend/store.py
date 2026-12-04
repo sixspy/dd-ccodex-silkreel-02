@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -11,6 +13,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB = ROOT / "data" / "silkreel.db"
 SEED = ROOT / "fixtures" / "seed.json"
+
+_TLS = threading.local()
 
 
 def resolve_db() -> Path:
@@ -21,10 +25,47 @@ def resolve_db() -> Path:
 def open_db(path: Path | None = None) -> sqlite3.Connection:
     p = path or resolve_db()
     p.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(p), check_same_thread=False)
+    conn = sqlite3.connect(str(p), check_same_thread=False, timeout=30.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 5000")
     return conn
+
+
+def thread_connection() -> sqlite3.Connection:
+    """请求工作线程专属连接：并发双请求不再共用一条 sqlite 连接。
+
+    SQLite 路径仍由 SILKREEL_DB / 默认 data/silkreel.db 决定，部署路径不变。
+    """
+    conn = getattr(_TLS, "conn", None)
+    if conn is None:
+        conn = open_db()
+        init_schema(conn)
+        _TLS.conn = conn
+    return conn
+
+
+def reset_thread_connections() -> None:
+    conn = getattr(_TLS, "conn", None)
+    if conn is not None:
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
+        _TLS.conn = None
+
+
+@contextmanager
+def immediate_transaction(conn: sqlite3.Connection):
+    """BEGIN IMMEDIATE 临界事务：核验与写入同事务，写锁在事务开始即取得。"""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield conn
+    except Exception:
+        conn.rollback()
+        raise
+    else:
+        conn.commit()
 
 
 DDL = """
@@ -141,7 +182,24 @@ CREATE TABLE IF NOT EXISTS cohesion_checks (
   is_shadow INTEGER NOT NULL DEFAULT 0,
   cert_grade TEXT DEFAULT '',
   operator TEXT DEFAULT '',
-  checked_at TEXT NOT NULL
+  checked_at TEXT NOT NULL,
+  shift_code TEXT NOT NULL DEFAULT '乙班',
+  shift_day TEXT NOT NULL DEFAULT '',
+  gate_lock TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS curve_seal_rubbings (
+  id INTEGER PRIMARY KEY,
+  curve_id INTEGER NOT NULL REFERENCES denier_curves(id),
+  session_id INTEGER NOT NULL REFERENCES cook_sessions(id),
+  shift_code TEXT NOT NULL DEFAULT '乙班',
+  seal_day TEXT NOT NULL,
+  stamp_role TEXT NOT NULL,
+  stamp_code TEXT NOT NULL UNIQUE,
+  actor TEXT NOT NULL DEFAULT '',
+  rubbed_at TEXT NOT NULL,
+  note TEXT DEFAULT '',
+  UNIQUE(curve_id, stamp_role)
 );
 
 CREATE TABLE IF NOT EXISTS skein_lots (
@@ -176,7 +234,8 @@ CREATE TABLE IF NOT EXISTS mutex_holders (
   lock_name TEXT PRIMARY KEY,
   holder TEXT NOT NULL,
   generation INTEGER NOT NULL,
-  expires_at TEXT NOT NULL
+  expires_at TEXT NOT NULL,
+  lease_token TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS mutex_traces (
@@ -243,8 +302,31 @@ def write_journal(
     )
 
 
+def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    """旧部署库原地补列（SQLite 路径与文件不变）。"""
+    cols = _table_columns(conn, "cohesion_checks")
+    for col, decl in (
+        ("shift_code", "TEXT NOT NULL DEFAULT '乙班'"),
+        ("shift_day", "TEXT NOT NULL DEFAULT ''"),
+        ("gate_lock", "TEXT NOT NULL DEFAULT ''"),
+    ):
+        if col not in cols:
+            conn.execute(f"ALTER TABLE cohesion_checks ADD COLUMN {col} {decl}")
+    holder_cols = _table_columns(conn, "mutex_holders")
+    if holder_cols and "lease_token" not in holder_cols:
+        conn.execute(
+            "ALTER TABLE mutex_holders ADD COLUMN lease_token TEXT NOT NULL DEFAULT ''"
+        )
+    conn.commit()
+
+
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(DDL)
+    migrate(conn)
     conn.commit()
 
 

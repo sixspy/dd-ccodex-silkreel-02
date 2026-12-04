@@ -89,12 +89,24 @@
       const tr = el("tr");
       columns.forEach((c) => {
         const val = typeof c.render === "function" ? c.render(row) : row[c.key];
-        tr.appendChild(el("td", { text: val == null ? "" : String(val) }));
+        if (val instanceof Node) tr.appendChild(el("td", {}, [val]));
+        else tr.appendChild(el("td", { text: val == null ? "" : String(val) }));
       });
       tbody.appendChild(tr);
     });
     table.appendChild(tbody);
     return table;
+  }
+
+  function todayISO() {
+    const d = new Date();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return d.getFullYear() + "-" + m + "-" + day;
+  }
+
+  function gateBadge(green, text) {
+    return el("span", { className: "badge " + (green ? "gate-green" : "gate-red"), text });
   }
 
   function paintUserBar() {
@@ -192,6 +204,33 @@
             ])
           );
         });
+      }
+      const guard = document.getElementById("sr-f02-guard");
+      if (guard && data.sr_f02) {
+        const g = data.sr_f02;
+        guard.innerHTML = "";
+        guard.appendChild(
+          el("div", { className: "guard-grid" }, [
+            el("span", { className: "guard-item", text: "编号 " + g.case_id }),
+            el("span", { className: "guard-item", text: "事故口径 " + g.incident }),
+            el("span", { className: "guard-item" }, [
+              document.createTextNode("互斥闸 "),
+              el("b", { text: g.gate }),
+            ]),
+            el("span", { className: "guard-item" }, [
+              document.createTextNode("缺章拦截 "),
+              el("b", { text: String(g.blocked) }),
+            ]),
+            el("span", { className: "guard-item" }, [
+              document.createTextNode("闸内出证 "),
+              el("b", { text: String(g.gate_issued) }),
+            ]),
+            el("span", { className: "guard-item" }, [
+              document.createTextNode("争用落败 "),
+              el("b", { text: String(g.gate_lost) }),
+            ]),
+          ])
+        );
       }
       if (pipe) {
         pipe.innerHTML = "";
@@ -341,31 +380,112 @@
     loadMetaStepbar();
     const err = document.getElementById("page-err");
     const list = document.getElementById("curve-list");
-    async function reload() {
+    const book = document.getElementById("seal-book-list");
+    const shiftCode = document.getElementById("denier-shift-code");
+    const shiftDay = document.getElementById("denier-shift-day");
+    if (shiftDay && !shiftDay.value) shiftDay.value = todayISO();
+
+    function shiftPayload() {
+      return {
+        shift_code: shiftCode ? shiftCode.value : "乙班",
+        shift_day: shiftDay && shiftDay.value ? shiftDay.value : todayISO(),
+      };
+    }
+
+    async function reloadBook() {
+      if (!book) return;
+      try {
+        const data = await api("/api/seal-book?" + new URLSearchParams(shiftPayload()));
+        book.innerHTML = "";
+        const summary = el("div", { className: "guard-grid", style: "margin:6px 0 12px;" });
+        (data.curves || []).slice(0, 12).forEach((c) => {
+          summary.appendChild(
+            el("span", { className: "guard-item" }, [
+              document.createTextNode(c.curve_code + " · "),
+              el("b", { text: c.complete ? "拓印齐套" : c.state }),
+            ])
+          );
+        });
+        book.appendChild(summary);
+        book.appendChild(
+          renderTable(
+            [
+              { key: "stamp_code", label: "拓印号" },
+              { key: "curve_code", label: "曲线" },
+              { key: "session_code", label: "釜次" },
+              { key: "stamp_role", label: "章位" },
+              { key: "shift_code", label: "班别" },
+              { key: "seal_day", label: "当日" },
+              { key: "actor", label: "登记人" },
+              { key: "rubbed_at", label: "时间" },
+            ],
+            data.rows || []
+          )
+        );
+      } catch (e) {
+        flash(err, e.message, "err");
+      }
+    }
+
+    async function reloadCurves() {
       try {
         const rows = await api("/api/curves");
         if (list) {
           list.innerHTML = "";
-          list.appendChild(
-            renderTable(
-              [
-                { key: "curve_code", label: "曲线号" },
-                { key: "avg_denier", label: "均纤" },
-                { key: "cv_pct", label: "不匀%" },
-                {
-                  key: "sealed",
-                  label: "封存",
-                  render: (r) => (r.sealed ? "已封存" : "草稿"),
-                },
-              ],
-              rows
-            )
+          const table = el("table", { className: "data" });
+          const thead = el("thead");
+          const hr = el("tr");
+          ["曲线号", "均纤", "不匀%", "封存状态", "拓印数", "操作"].forEach((h) =>
+            hr.appendChild(el("th", { text: h }))
           );
+          thead.appendChild(hr);
+          table.appendChild(thead);
+          const tbody = el("tbody");
+          rows.forEach((r) => {
+            const tr = el("tr");
+            tr.appendChild(el("td", { text: r.curve_code }));
+            tr.appendChild(el("td", { text: String(r.avg_denier) }));
+            tr.appendChild(el("td", { text: String(r.cv_pct) }));
+            tr.appendChild(
+              el("td", {}, [gateBadge(!!r.sealed, r.sealed ? "已封存·有章" : "草稿·缺封存章")])
+            );
+            tr.appendChild(el("td", { text: String(r.rubbing_count || 0) }));
+            const tdAct = el("td");
+            if (!r.sealed) {
+              const btn = el("button", {
+                className: "btn curve-action",
+                type: "button",
+                text: "封存并落拓印",
+              });
+              btn.addEventListener("click", async () => {
+                btn.disabled = true;
+                try {
+                  await api("/api/curves/" + r.id + "/seal", {
+                    method: "POST",
+                    body: shiftPayload(),
+                  });
+                  flash(err, "曲线 " + r.curve_code + " 已封存并登记本班当日封存拓印", "ok");
+                  await Promise.all([reloadCurves(), reloadBook()]);
+                } catch (e) {
+                  btn.disabled = false;
+                  flash(err, e.message, "err");
+                }
+              });
+              tdAct.appendChild(btn);
+            } else {
+              tdAct.appendChild(el("span", { className: "muted", text: "拓印已入簿" }));
+            }
+            tr.appendChild(tdAct);
+            tbody.appendChild(tr);
+          });
+          table.appendChild(tbody);
+          list.appendChild(table);
         }
       } catch (e) {
         flash(err, e.message, "err");
       }
     }
+
     const form = document.getElementById("curve-form");
     if (form) {
       form.addEventListener("submit", async (ev) => {
@@ -381,13 +501,45 @@
               as_shadow: fd.get("as_shadow") === "1",
             },
           });
-          reload();
+          form.reset();
+          reloadCurves();
         } catch (e) {
           flash(err, e.message, "err");
         }
       });
     }
-    reload();
+    const rubForm = document.getElementById("rubbing-form");
+    if (rubForm) {
+      const dayInput = rubForm.querySelector('[name="shift_day"]');
+      if (dayInput && !dayInput.value) dayInput.value = todayISO();
+      rubForm.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(rubForm);
+        try {
+          await api(
+            "/api/curves/" + parseInt(fd.get("curve_id"), 10) + "/rubbings",
+            {
+              method: "POST",
+              body: {
+                stamp_role: fd.get("stamp_role"),
+                shift_code: fd.get("shift_code") || "乙班",
+                shift_day: fd.get("shift_day") || todayISO(),
+                stamp_code: fd.get("stamp_code") || "",
+              },
+            }
+          );
+          rubForm.reset();
+          if (dayInput) dayInput.value = todayISO();
+          flash(err, "拓印已登记入封存拓印簿", "ok");
+          reloadBook();
+          reloadCurves();
+        } catch (e) {
+          flash(err, e.message, "err");
+        }
+      });
+    }
+    reloadCurves();
+    reloadBook();
   }
 
   async function skeinPage() {
@@ -397,6 +549,66 @@
     const err = document.getElementById("page-err");
     const lots = document.getElementById("lot-list");
     const ships = document.getElementById("ship-list");
+    const gateList = document.getElementById("cert-gate-list");
+
+    async function reloadGate() {
+      if (!gateList) return;
+      try {
+        // 乙侧分栏：只读服务端出证核验投影，缺封存章映红、齐套正式合格才映绿。
+        const board = await api("/api/skein-shipping-board");
+        gateList.innerHTML = "";
+        const legend = el("p", { className: "muted" }, [
+          document.createTextNode("图例："),
+          gateBadge(true, "可出证"),
+          document.createTextNode(" 齐套·正式·合格　"),
+          gateBadge(false, "拦截·缺封存章 / 影子检证"),
+          document.createTextNode(" 红牌不得发运；写口闸「" + (board.gate || "抱合出证闸") + "」在后端事务内拦截。"),
+        ]);
+        gateList.appendChild(legend);
+        if (!board.rows || !board.rows.length) {
+          gateList.appendChild(el("p", { className: "muted", text: "暂无抱合检证记录；缺封存章却出合证的尝试会被写口闸拒绝并留痕。" }));
+          return;
+        }
+        gateList.appendChild(
+          renderTable(
+            [
+              { key: "check_code", label: "检证号" },
+              { key: "curve_code", label: "纤度曲线" },
+              {
+                key: "shift",
+                label: "班/当日",
+                render: (r) => (r.shift_code || "") + " / " + (r.shift_day || ""),
+              },
+              {
+                key: "formal",
+                label: "性质",
+                render: (r) => (r.is_shadow ? "影子检证" : r.formal ? "正式合证" : "非正式"),
+              },
+              {
+                key: "qualified",
+                label: "合格",
+                render: (r) => (r.qualified ? "合格" : "不合格"),
+              },
+              { key: "cert_state", label: "封存拓印" },
+              {
+                key: "verdict",
+                label: "发运判定",
+                render: (r) => gateBadge(!!r.shipping_cert_green, r.verdict),
+              },
+              {
+                key: "reason",
+                label: "依据",
+                render: (r) => el("span", { className: "cert-reason", text: r.reason || "" }),
+              },
+            ],
+            board.rows
+          )
+        );
+      } catch (e) {
+        flash(err, e.message, "err");
+      }
+    }
+
     async function reload() {
       try {
         const lotRows = await api("/api/skein-lots");
@@ -433,6 +645,7 @@
         flash(err, e.message, "err");
       }
     }
+    reloadGate();
     reload();
   }
 
